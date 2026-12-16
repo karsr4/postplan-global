@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#102842">
 <title>PostPlan Global — Ժամերի գեներատոր</title>
-<link rel="stylesheet" href="styles.css?v=2.1">
+<link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
 <header class="topbar">
@@ -17,7 +18,17 @@
     <div class="header-zone">Տեղական ժամ • Հայաստանի ժամ</div>
   </div>
 </header>
-<main class="workspace">
+<section class="sync-shell" aria-label="Տվյալների պահպանում">
+  <div class="panel sync-panel"><div class="sync-copy">
+    <strong id="sync-title">Տվյալների պահպանում</strong>
+    <p class="meta" id="sync-status" role="status" aria-live="polite">Բեռնում է…</p>
+  </div><div class="sync-actions">
+    <button type="button" class="button secondary" id="copy-link" hidden>Պատճենել անձնական հղումը</button>
+    <button type="button" class="button secondary" id="sync-retry" hidden>Կրկնել պահպանումը</button>
+    <button type="button" class="button secondary" id="sync-refresh" hidden>Թարմացնել ամպից</button>
+  </div></div>
+</section>
+<main class="workspace" id="workspace" hidden>
   <div class="page-title">
     <div><h1>Հրապարակումների ժամանակացույց</h1><p>Գեներացրու ժամերը լսարանի տեղական ժամանակով՝ առանց էջերի ժամերի համընկնման։</p></div>
     <button class="button secondary" id="export" type="button" disabled>Ներբեռնել CSV</button>
@@ -67,11 +78,11 @@
   <section class="panel overview">
     <div class="overview-header">
       <div><h2>Օրվա ամբողջ ժամանակացույցը</h2><p class="meta">Բոլոր էջերի հրապարակումները՝ Հայաստանի ժամանակով (ներառյալ ամսաթվի փոփոխությունը)</p></div>
-      <button class="button secondary" id="generate-all" type="button">Գեներացնել բացակայողը</button>
+      <div class="overview-actions"><button class="button secondary" id="generate-all" type="button">Գեներացնել բացակայողը</button><button class="button danger" id="clear-day" type="button" disabled>Մաքրել օրվա ժամերը</button></div>
     </div>
     <div class="table-wrap"><table aria-label="Բոլոր էջերի ժամերը"><thead><tr><th scope="col">Էջ</th><th scope="col">Քանակ</th><th scope="col">Հրապարակման ժամեր</th></tr></thead><tbody id="overview-rows"></tbody></table></div>
   </section>
-  <footer>Տվյալները պահպանվում են այս դիտարկիչում։ Ծրագիրն ինքնուրույն չի հրապարակում Facebook-ում։</footer>
+  <footer id="data-footer">Ծրագիրն ինքնուրույն չի հրապարակում Facebook-ում։</footer>
 </main>
 <dialog id="country-dialog" aria-labelledby="dialog-title">
   <form id="country-form">
@@ -99,6 +110,8 @@
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script src="countries.js"></script>
 <script src="planner.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="cloud-config.js?v=3.1"></script>
+<script src="cloud.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

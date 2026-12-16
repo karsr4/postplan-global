@@ -1,5 +1,10 @@
 "use strict";
-const P=window.PostPlanner, KEY="postplan.global.v1";
+const P=window.PostPlanner, Cloud=window.PostPlanCloud, KEY="postplan.global.v1";
+const cloudToken=Cloud.tokenFromHash(location.hash);
+const cloudMode=cloudToken!==null;
+const config=window.POSTPLAN_CLOUD_CONFIG||{};
+let cloudClient=null,cloudRevision=null,pendingState=null,syncBusy=false,lastSyncError=null;
+let localStateFound=false;
 const $=id=>document.getElementById(id);
 let displayNames;
 try{displayNames=new Intl.DisplayNames(["hy","en"],{type:"region"});}catch{}
@@ -20,9 +25,8 @@ function newCountry(code,zone){
 const defaultCountry=()=>newCountry("BG","Europe/Sofia");
 const isCount=n=>Number.isInteger(n)&&n>=P.MIN_POSTS&&n<=P.MAX_POSTS;
 let storageOK=true;
-function load(){
+function normalizeState(old){
   try{
-    const old=JSON.parse(localStorage.getItem(KEY)||"null");
     if(old&&Array.isArray(old.countries)){
       const countries=[];
       for(const item of old.countries){
@@ -38,10 +42,17 @@ function load(){
       }
       if(countries.length)return {countries,selected:countries.some(c=>c.id===old.selected)?old.selected:countries[0].id};
     }
+  }catch(e){console.error("Invalid saved PostPlan data");}
+  return null;
+}
+function loadLocal(){
+  try{
+    const restored=normalizeState(JSON.parse(localStorage.getItem(KEY)||"null"));
+    if(restored){localStateFound=true;return restored;}
   }catch(e){storageOK=false;}
   const c=defaultCountry();return {countries:[c],selected:c.id};
 }
-let state=load(),selectedPage=0,toastTimer;
+let state=loadLocal(),selectedPage=0,toastTimer;
 const country=()=>state.countries.find(c=>c.id===state.selected)||state.countries[0];
 let date=P.today(country().zone);
 const countryName=c=>withCode(c.code)?.name||c.code;
@@ -51,10 +62,98 @@ const dayPlan=()=>data()||P.createDay(date,country().zone,country().profile);
 const weekNames=["Կիրակի","Երկուշաբթի","Երեքշաբթի","Չորեքշաբթի","Հինգշաբթի","Ուրբաթ","Շաբաթ"];
 const slotNames=["Առավոտ","Կեսօր","Ցերեկ","Երեկո","Ուշ երեկո"];
 const shifts=converted=>converted.dayOffset<0?"Նախորդ օրը՝ ":converted.dayOffset>0?"Հաջորդ օրը՝ ":"";
-function save(){
-  try{localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;}
-  catch{storageOK=false;}
+function setSync(title,message,kind=""){
+  $("sync-title").textContent=title;
+  const status=$("sync-status");status.textContent=message;
+  status.className="meta"+(kind?" sync-"+kind:"");
 }
+function localStatus(){
+  setSync("Տեղական ռեժիմ",storageOK
+    ?(Cloud.configured(config)?"Տվյալները պահպանվում են այս դիտարկիչում։ Բոլոր սարքերից օգտագործելու համար բացիր քո անձնական հղումը։":"Տվյալները պահպանվում են այստեղ։ Ամպային պահպանումն աշխատելու համար անհրաժեշտ է միացնել Supabase-ը։")
+    :"Դիտարկիչը չի թույլատրում տվյալների պահպանումը։",""+(storageOK?"":"error"));
+}
+function setCloudBusy(busy){
+  syncBusy=busy;
+  $("workspace").inert=busy||!!pendingState;
+  $("sync-retry").hidden=!(pendingState&&!busy&&lastSyncError!=="conflict");
+  $("sync-refresh").hidden=!!busy||!cloudClient;
+}
+function validateRemote(response){
+  if(response.status!=="ok"||!Number.isSafeInteger(response.revision)||response.revision<0)throw new Error("invalid workspace");
+}
+async function writeCloud(){
+  if(!pendingState||syncBusy)return;
+  lastSyncError=null;setCloudBusy(true);
+  setSync("Ամպային պահպանում","Պահպանվում է…");
+  try{
+    let response=await cloudClient.save(cloudRevision,pendingState);
+    // A response may have been lost after committing. Do not write a stale
+    // revision; accept it only if the saved state exactly matches our draft.
+    if(response.status==="conflict"){
+      const remote=await cloudClient.load();
+      validateRemote(remote);
+      if(Cloud.canonical(remote.state)===Cloud.canonical(pendingState))
+        response={status:"ok",revision:remote.revision};
+      else{lastSyncError="conflict";throw new Error("revision conflict");}
+    }
+    if(response.status!=="ok"||!Number.isSafeInteger(response.revision)||response.revision<0)throw new Error("cloud write not accepted");
+    cloudRevision=response.revision;pendingState=null;storageOK=true;
+    setSync("Ամպային պահպանում","✓ Պահպանված է։ Կարող ես նույն անձնական հղումը բացել ցանկացած սարքից։","good");
+  }catch(error){
+    storageOK=false;
+    setSync("Չպահպանված փոփոխություն",lastSyncError==="conflict"
+      ?"Մյուս սարքում տվյալները փոխվել են։ Թարմացրու ամպից՝ այնտեղի տվյալները չվերագրելու համար։"
+      :"Ամպային պահպանումը չհաստատվեց։ Կրկնիր պահպանումը կամ թարմացրու ամպից։ Մի՛ փակիր էջը, քանի դեռ փոփոխությունը չի պահպանվել։","error");
+  }finally{setCloudBusy(false);render();}
+}
+function save(){
+  if(cloudMode){
+    if(!cloudClient||cloudRevision===null||syncBusy||pendingState)return;
+    pendingState=JSON.parse(JSON.stringify(state));storageOK=false;
+    void writeCloud();
+  }else{
+    try{localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;}
+    catch{storageOK=false;}
+    localStatus();
+  }
+}
+async function readCloud(){
+  if(syncBusy||!cloudClient)return;
+  if(pendingState&&!confirm("Ամպից թարմացնելիս չպահպանված փոփոխությունները կկորչեն։ Շարունակե՞լ։"))return;
+  lastSyncError=null;setCloudBusy(true);
+  setSync("Ամպային պահպանում","Բեռնում է…");
+  try{
+    const remote=await cloudClient.load();validateRemote(remote);
+    const restored=remote.state===null?null:normalizeState(remote.state);
+    if(remote.state!==null&&(!restored||restored.countries.length!==remote.state.countries.length)){
+      throw new Error("invalid workspace content");
+    }
+    cloudRevision=remote.revision;pendingState=null;
+    if(restored){state=restored;selectedPage=0;}
+    else{
+      // The first successful opening imports any existing data from this
+      // browser. Later openings always take the authoritative cloud snapshot.
+      state=loadLocal();selectedPage=0;
+    }
+    date=P.today(country().zone);storageOK=true;
+    $("workspace").hidden=false;$("copy-link").hidden=false;
+    $("data-footer").textContent="Տվյալները պահպանվում են ամպում՝ ըստ ամսաթվի։ Ծրագիրն ինքնուրույն չի հրապարակում Facebook-ում։";
+    setSync("Ամպային պահպանում","✓ Տվյալները բեռնված են։ Բացիր այս անձնական հղումը մյուս սարքերում։","good");
+    setCloudBusy(false);render();
+    if(remote.state===null){save();}
+  }catch(error){
+    setSync("Ամպային կապի խնդիր","Չհաջողվեց բեռնել ամպային տվյալները։ Ստուգիր կապը, Supabase-ի կարգավորումը և անձնական հղումը, ապա նորից փորձիր։","error");
+    storageOK=false;
+    setCloudBusy(false);
+    // If an initial read failed, no workspace is shown; if a refresh failed,
+    // lock existing controls so stale data cannot be written.
+    $("workspace").inert=true;
+  }
+}
+window.addEventListener("beforeunload",e=>{if(pendingState){e.preventDefault();e.returnValue="";}});
+$("sync-retry").addEventListener("click",()=>void writeCloud());
+$("sync-refresh").addEventListener("click",()=>void readCloud());
+$("copy-link").addEventListener("click",()=>copyText(location.href,"Անձնական հղումը պատճենված է։ Պահիր այն գաղտնի։","Պատճենիր անձնական հղումը՝ Ctrl+C"));
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function option(value,text){const o=el("option","",text);o.value=value;return o;}
 function notify(message){const toast=$("toast");toast.textContent=message;toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,3600);}
@@ -98,7 +197,7 @@ function render(){
   $("generate").textContent=times&&times.length===count?"✓ Ժամերը պատրաստ են":"✦ Գեներացնել ժամերը";
   $("regenerate").disabled=!times;$("copy").disabled=!times;
   const legacy=(data()?.legacyPages||[]).includes(String(selectedPage));
-  $("schedule-status").textContent=times?(legacy?"Նախկին ժամերը պահպանված են։ Նոր տրամաբանությունը կիրառելու համար սեղմիր «Նորից գեներացնել»։":times.length===count?(storageOK?times.length+" ժամ պահպանված է։":times.length+" ժամ գեներացված է՝ առանց մշտական պահպանման։"):"Փոստերի քանակը փոխվել է։ Կիրառելու համար գեներացրու նոր ժամերը։"):"Գեներացրու ընտրված էջի "+count+" հրապարակման ժամերը։";
+  $("schedule-status").textContent=times?(legacy?"Նախկին ժամերը պահպանված են։ Նոր տրամաբանությունը կիրառելու համար սեղմիր «Նորից գեներացնել»։":times.length===count?(storageOK?times.length+" ժամ պահպանված է։":times.length+" ժամ գեներացված է։ Պահպանումը դեռ չի հաստատվել։"):"Փոստերի քանակը փոխվել է։ Կիրառելու համար գեներացրու նոր ժամերը։"):"Գեներացրու ընտրված էջի "+count+" հրապարակման ժամերը։";
   const rows=$("schedule-rows");rows.replaceChildren();
   for(let i=0;i<(times?times.length:count);i++){
     const tr=el("tr"),postTd=el("td"),post=el("div","post-cell");post.append(el("span","post-number",String(i+1)),el("span","post-text","Փոստ "+(i+1)));postTd.append(post);
@@ -120,7 +219,7 @@ function render(){
     td.append(chips);tr.append(td);overview.append(tr);
   }
   const all=Array.from({length:c.pageCount},(_,i)=>timesFor(i));
-  $("generate-all").disabled=all.every(Boolean);$("export").disabled=!all.some(Boolean);
+  $("generate-all").disabled=all.every(Boolean);$("export").disabled=!all.some(Boolean);$("clear-day").disabled=!all.some(Boolean);
 }
 function generate(regenerate=false){
   const c=country(),old=timesFor(selectedPage),count=c.counts[selectedPage];
@@ -128,7 +227,7 @@ function generate(regenerate=false){
   if(old&&!confirm("Այս էջի նախկին ժամերը կփոխվեն։ Եթե արդեն Facebook-ում պլանավորել ես փոստերը, անհրաժեշտ է այնտեղ ևս թարմացնել ժամերը։ Շարունակե՞լ։"))return;
   try{
     const next=P.generateForDay(dayPlan(),selectedPage,count,{regenerate});
-    c.days[date]=next;save();render();notify(storageOK?count+" հրապարակման ժամ գեներացվել է։":"Ժամերը գեներացվել են, սակայն դիտարկիչը չի պահպանում տվյալները։");
+    c.days[date]=next;save();render();notify(count+" հրապարակման ժամ գեներացվել է։");
   }catch(error){console.error(error);notify("Ժամերի գեներացումը չհաջողվեց։ Նախկին ժամերը չեն փոխվել։");}
 }
 $("country").addEventListener("change",e=>{state.selected=e.target.value;selectedPage=0;save();render();});
@@ -142,15 +241,20 @@ $("generate-all").addEventListener("click",()=>{
   try{
     let next=dayPlan();
     for(let i=0;i<c.pageCount;i++)if(!next.times[i]){next=P.generateForDay(next,i,c.counts[i]);total+=c.counts[i];}
-    c.days[date]=next;save();render();notify(storageOK?total+" հրապարակման ժամ գեներացվել է։":"Ժամերը գեներացվել են, սակայն դիտարկիչը չի պահպանում տվյալները։");
+    c.days[date]=next;save();render();notify(total+" հրապարակման ժամ գեներացվել է։");
   }catch(error){console.error(error);notify("Ժամերի գեներացումը չհաջողվեց։ Նախկին ժամերը չեն փոխվել։");}
 });
-async function copyText(value){
+$("clear-day").addEventListener("click",()=>{
+  if(!data()||!Object.keys(data().times||{}).length)return;
+  if(!confirm(countryName(country())+" • "+dateLabel(date)+" — Մաքրե՞լ այս օրվա բոլոր էջերի գեներացված ժամերը։ Մյուս օրերն ու երկրները չեն փոփոխվի։ Սա Facebook-ում արդեն պլանավորված փոստերը չի ջնջի։"))return;
+  delete country().days[date];save();render();notify("Այս օրվա ժամերը մաքրված են։");
+});
+async function copyText(value,message="Հայաստանի ժամերը պատճենված են։",promptMessage="Պատճենիր Հայաստանի ժամերը՝ Ctrl+C"){
   try{
     if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(value);
     else{const ta=el("textarea");ta.value=value;ta.style.position="fixed";ta.style.opacity="0";document.body.append(ta);ta.select();const ok=document.execCommand("copy");ta.remove();if(!ok)throw new Error("copy");}
-    notify("Հայաստանի ժամերը պատճենված են։");
-  }catch{window.prompt("Պատճենիր Հայաստանի ժամերը՝ Ctrl+C",value);}
+    notify(message);
+  }catch{window.prompt(promptMessage,value);}
 }
 $("copy").addEventListener("click",()=>{const t=timesFor(selectedPage);if(t){
   const groups=new Map();
@@ -194,7 +298,7 @@ $("country-form").addEventListener("submit",e=>{
   const code=$("new-country").value,zone=$("new-zone").value,existing=state.countries.find(c=>c.id===countryId(code,zone));
   if(existing){state.selected=existing.id;selectedPage=0;save();$("country-dialog").close();render();notify("Այս երկիրն արդեն ավելացված է։");return;}
   try{
-    const c=newCountry(code,zone);state.countries.push(c);state.selected=c.id;selectedPage=0;save();$("country-dialog").close();render();notify(storageOK?"Երկիրն ավելացվել է։":"Երկիրն ավելացվել է, սակայն դիտարկիչը չի պահպանում տվյալները։");
+    const c=newCountry(code,zone);state.countries.push(c);state.selected=c.id;selectedPage=0;save();$("country-dialog").close();render();notify("Երկիրն ավելացվել է։");
   }catch{$("dialog-error").textContent="Ընտրիր երկիրը և համապատասխան ժամային գոտին։";$("dialog-error").hidden=false;}
 });
 let profileDraft=null,editingType="work";
@@ -231,8 +335,19 @@ $("profile-form").addEventListener("submit",e=>{
   e.preventDefault();readProfileFields();
   const invalid=!P.validWindows(profileDraft.work)?"work":!P.validWindows(profileDraft.rest)?"rest":null;
   if(invalid){editingType=invalid;renderProfileFields();$("profile-error").textContent="Միջակայքերը պետք է լինեն հերթականությամբ, չհամընկնեն, ունենան առնվազն 60 րոպե տևողություն և 5 րոպե բաց։";$("profile-error").hidden=false;return;}
-  country().profile=P.settings(profileDraft);save();$("profile-dialog").close();render();notify("Երկրի ժամային կարգավորումները պահպանվել են։");
+  country().profile=P.settings(profileDraft);save();$("profile-dialog").close();render();notify("Երկրի ժամային կարգավորումները փոփոխվել են։");
 });
-// Persist successful migration in the original localStorage key.
-save();
-render();
+// Cloud mode never silently falls back to a different local workspace.
+if(cloudMode){
+  if(!cloudToken||!Cloud.configured(config)){
+    setSync("Ամպային պահպանումը չի միացել",!cloudToken?"Անձնական հղումը սխալ է։":"Supabase-ի կարգավորումները պետք է լրացնել cloud-config.js ֆայլում։","error");
+  }else{
+    cloudClient=Cloud.createClient(config,cloudToken);
+    void readCloud();
+  }
+}else{
+  // Preserve the original localStorage key and all saved dates.
+  $("workspace").hidden=false;
+  $("data-footer").textContent="Տվյալները պահպանվում են այս դիտարկիչում։ Ծրագիրն ինքնուրույն չի հրապարակում Facebook-ում։";
+  save();render();
+}
