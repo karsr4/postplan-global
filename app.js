@@ -66,6 +66,8 @@ function setSync(title,message,kind=""){
   $("sync-title").textContent=title;
   const status=$("sync-status");status.textContent=message;
   status.className="meta"+(kind?" sync-"+kind:"");
+  // Normal cloud synchronization stays invisible; errors remain actionable.
+  $("sync-shell").hidden=cloudMode&&kind!=="error"&&!$("workspace").hidden;
 }
 function localStatus(){
   setSync("Տեղական ռեժիմ",storageOK
