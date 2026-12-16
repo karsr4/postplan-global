@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="hy">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#102842">
+<title>PostPlan Global — Ժամերի գեներատոր</title>
+<link rel="stylesheet" href="styles.css?v=2.1">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><rect x="5" y="7" width="22" height="21" rx="5" stroke="currentColor" stroke-width="2.4"/><path d="M5 13h22M10 4v6M22 4v6M11 21l3 3 7-7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="brand-label">PostPlan <span>Global</span><small>Facebook Planner</small></div>
+    </div>
+    <div class="header-zone">Տեղական ժամ • Հայաստանի ժամ</div>
+  </div>
+</header>
+<main class="workspace">
+  <div class="page-title">
+    <div><h1>Հրապարակումների ժամանակացույց</h1><p>Գեներացրու ժամերը լսարանի տեղական ժամանակով՝ առանց էջերի ժամերի համընկնման։</p></div>
+    <button class="button secondary" id="export" type="button" disabled>Ներբեռնել CSV</button>
+  </div>
+  <section class="panel setup" aria-label="Կարգավորումներ">
+    <div class="field country-field">
+      <label for="country">Երկիր</label>
+      <div class="country-control">
+        <select id="country"></select>
+        <button class="button add-country" id="add-country" type="button" title="Ավելացնել նոր երկիր"><span aria-hidden="true">+</span> Երկիր</button>
+      </div>
+      <p class="field-note" id="zone-note"></p>
+    </div>
+    <div class="field"><label for="date">Ամսաթիվ (ընտրված երկրում)</label><input id="date" type="date"></div>
+    <div class="field"><label for="page-count">Էջերի քանակը</label><select id="page-count"><option value="1">1 էջ</option><option value="2" selected>2 էջ</option><option value="3">3 էջ</option><option value="4">4 էջ</option></select></div>
+  </section>
+  <section class="panel profile-strip" aria-label="Հրապարակումների տեղական միջակայքեր">
+    <div class="profile-heading"><div><h2 id="profile-kind">Աշխատանքային օր</h2><p class="meta" id="profile-note"></p></div><button id="edit-profile" type="button" class="button secondary">Կարգավորել ժամային միջակայքերը</button></div>
+    <div id="window-chips" class="window-chips"></div>
+  </section>
+  <div class="dashboard">
+    <aside class="panel pages">
+      <div class="section-heading"><h2>Facebook էջեր</h2><span class="subtle-count" id="page-total">2</span></div>
+      <nav class="page-list" id="pages" aria-label="Ընտրել Facebook էջը"></nav>
+      <div class="sidebar-note"><span class="small-icon" aria-hidden="true">✓</span><div><strong>Առանց համընկնման</strong><p>Ընտրված երկրի էջերի հրապարակումների միջև առնվազն 5 րոպե տարբերություն։</p></div></div>
+    </aside>
+    <section class="panel schedule">
+      <div class="schedule-header">
+        <div><p class="selected-country" id="selected-country"></p><h2 id="selected-page">Էջ 1</h2><p class="meta" id="selected-date"></p></div>
+        <div class="schedule-actions">
+          <div class="field count-field"><label for="post-count">Փոստ / օր</label><select id="post-count"></select></div>
+          <button class="button primary" id="generate" type="button"><span aria-hidden="true">✦</span> Գեներացնել ժամերը</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table aria-label="Հրապարակումների գեներացված ժամերը">
+          <thead><tr><th scope="col">Փոստ</th><th scope="col" id="local-header">Տեղական ժամ</th><th scope="col">Հայաստան</th></tr></thead>
+          <tbody id="schedule-rows"></tbody>
+        </table>
+      </div>
+      <div class="schedule-footer">
+        <span class="meta" id="schedule-status"></span>
+        <div class="footer-buttons"><button class="button secondary" id="regenerate" type="button" disabled>Նորից գեներացնել</button><button class="button secondary copy" id="copy" type="button" disabled>Պատճենել Հայաստանի ժամերը</button></div>
+      </div>
+    </section>
+  </div>
+  <section class="panel overview">
+    <div class="overview-header">
+      <div><h2>Օրվա ամբողջ ժամանակացույցը</h2><p class="meta">Բոլոր էջերի հրապարակումները՝ Հայաստանի ժամանակով (ներառյալ ամսաթվի փոփոխությունը)</p></div>
+      <button class="button secondary" id="generate-all" type="button">Գեներացնել բացակայողը</button>
+    </div>
+    <div class="table-wrap"><table aria-label="Բոլոր էջերի ժամերը"><thead><tr><th scope="col">Էջ</th><th scope="col">Քանակ</th><th scope="col">Հրապարակման ժամեր</th></tr></thead><tbody id="overview-rows"></tbody></table></div>
+  </section>
+  <footer>Տվյալները պահպանվում են այս դիտարկիչում։ Ծրագիրն ինքնուրույն չի հրապարակում Facebook-ում։</footer>
+</main>
+<dialog id="country-dialog" aria-labelledby="dialog-title">
+  <form id="country-form">
+    <div class="dialog-header"><div><h2 id="dialog-title">Ավելացնել երկիր</h2><p class="meta">Ընտրիր երկիրը և դրա ժամային գոտին։</p></div><button class="close" id="close-dialog" type="button" aria-label="Փակել">×</button></div>
+    <div class="field"><label for="country-search">Որոնել երկիրը</label><input id="country-search" type="search" placeholder="Օրինակ՝ Դանիա / Denmark" autocomplete="off"></div><div class="field"><label for="new-country">Երկիր</label><select id="new-country" required></select></div>
+    <div class="field"><label for="new-zone">Ժամային գոտի</label><select id="new-zone" required></select><p class="field-note">Մի քանի ժամային գոտի ունեցող երկրի դեպքում ընտրիր համապատասխան քաղաքը կամ տարածաշրջանը։</p></div>
+    <p id="dialog-error" class="error" role="alert" hidden></p>
+    <div class="dialog-actions"><button type="button" class="button secondary" id="cancel-dialog">Չեղարկել</button><button type="submit" class="button primary">Ավելացնել երկիրը</button></div>
+  </form>
+</dialog>
+<dialog id="profile-dialog" aria-labelledby="profile-title">
+  <form id="profile-form">
+    <div class="dialog-header"><div><h2 id="profile-title">Ժամային միջակայքեր</h2><p class="meta" id="profile-country"></p></div><button class="close" id="close-profile" type="button" aria-label="Փակել">×</button></div>
+    <div class="field"><label for="profile-type">Օրվա տեսակը</label><select id="profile-type"><option value="work">Աշխատանքային օրեր</option><option value="rest">Հանգստյան օրեր</option></select></div>
+    <div class="window-labels"><span>Միջակայք</span><span>Սկիզբ</span><span>Ավարտ</span></div>
+    <div id="window-fields" class="window-fields"></div>
+    <p class="field-note">Յուրաքանչյուր միջակայք՝ առնվազն 60 րոպե, 06:00–23:30 սահմաններում։ Առաջինից վերջին միջակայքը՝ առնվազն 8 ժամ։</p>
+    <fieldset><legend>Հանգստյան օրեր</legend><div id="weekend-days" class="weekend-days"></div></fieldset>
+    <p class="field-note">Կարգավորումները գործում են նոր գեներացումների համար։ Նախկինում պահպանված օրերի ժամերը չեն փոխվի։</p>
+    <p class="field-note">Սկզբնական ժամերը ընդհանուր տվյալների հիման վրա փորձարկման միջակայքեր են, ոչ թե այս երկրի կամ էջի չափված Insights։ <a href="https://sproutsocial.com/insights/best-times-to-post-on-facebook/" target="_blank" rel="noopener noreferrer">Sprout Social</a> · <a href="https://buffer.com/resources/best-time-to-post-on-facebook/" target="_blank" rel="noopener noreferrer">Buffer</a></p>
+    <p id="profile-error" class="error" role="alert" hidden></p>
+    <div class="dialog-actions profile-dialog-actions"><button id="reset-profile" type="button" class="button secondary">Վերականգնել սկզբնականը</button><button id="cancel-profile" type="button" class="button secondary">Չեղարկել</button><button type="submit" class="button primary">Պահպանել</button></div>
+  </form>
+</dialog>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script src="countries.js"></script>
+<script src="planner.js?v=2"></script>
+<script src="app.js?v=2"></script>
+</body>
+</html>
